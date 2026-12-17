@@ -389,3 +389,40 @@ it('documents that punctuation after a key=value credential is redacted with it'
     expect($this->scrubber->scrub('(token=abc) failed, password=x;y retry'))
         ->toBe('(token=[REDACTED:secret] failed, password=[REDACTED:secret] retry');
 });
+
+it('scrubs a long run of name characters before an = in linear time', function(string $character): void {
+    // KD-2384: the key name could start after every `_`, `.` or `-` of a run,
+    // so each one rescanned the rest of the run: 40,000 underscores took seconds.
+    $run = str_repeat($character, 100_000);
+
+    $started = hrtime(true);
+    $scrubbed = $this->scrubber->scrub($run . '=value and ' . $run . 'password=hunter2');
+    $elapsedMs = (hrtime(true) - $started) / 1_000_000;
+
+    expect($scrubbed)->toBe($run . '=value and ' . $run . 'password=[REDACTED:secret]')
+        ->and($elapsedMs)->toBeLessThan(500);
+})->with(['an underscore' => '_', 'a dot' => '.', 'a hyphen' => '-']);
+
+it('redacts a credential whose name starts inside a run of separators', function(): void {
+    expect($this->scrubber->scrub('x __-.db_password=s3cr3t and ..token=abc'))
+        ->toBe('x __-.db_password=[REDACTED:secret] and ..token=[REDACTED:secret]');
+});
+
+it('withholds the whole value when a pattern fails on it', function(): void {
+    // KD-2384: a failing pattern made preg_replace() return null, which a cast
+    // turned into an empty message. A lowered backtrack limit makes it fail
+    // the way a megabyte-long run does.
+    $limit = \ini_get('pcre.backtrack_limit');
+    $jit = \ini_get('pcre.jit');
+    ini_set('pcre.backtrack_limit', '10');
+    ini_set('pcre.jit', '0');
+
+    try {
+        $scrubbed = $this->scrubber->scrub(str_repeat('a', 1_000) . 'password=hunter2');
+    } finally {
+        ini_set('pcre.backtrack_limit', (string) $limit);
+        ini_set('pcre.jit', (string) $jit);
+    }
+
+    expect($scrubbed)->toBe('[REDACTED:unscrubbable]');
+});

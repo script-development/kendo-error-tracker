@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **A long run of `_`, `.` or `-` before an `=` no longer holds the report for seconds (KD-2384).** The query-string credential pattern let a parameter name start after every one of those characters, so it rescanned the run from each: 40,000 underscores took seconds, inline in the failing request when the app reports synchronously. A name now starts only where its run starts; what is redacted is unchanged.
+- **A value a pattern cannot scrub is sent as `[REDACTED:unscrubbable]` instead of empty (KD-2384).** When PCRE gave up on a pathological string (its backtrack or JIT stack limit, as on a megabyte-long run before an `=`), the cast of the failed result emptied the whole message.
+
 ## [0.2.4] — 2026-11-14
 
 ### Added

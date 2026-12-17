@@ -105,8 +105,22 @@ final class Scrubber
      * but a bare `key=` counts only after `?`, `&` or `;`, so prose such as
      * `foreign key=` or `Undefined array key=` is left alone. A value another
      * pattern already redacted is not matched again.
+     *
+     * The name starts only where a run of name characters starts, never inside
+     * one (KD-2384): a lookbehind that let it start after every `_`, `.` or `-`
+     * rescanned the run from each of them, so a long run before an `=` took
+     * time quadratic in its length. Every match the looser start found, this
+     * one finds at the start of the same run, and group 1 is kept whole, so
+     * the scrubbed string is the same.
      */
-    private const string QUERY_SECRET = '/((?:[?&;]key=)|(?<![A-Za-z0-9])[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth[_-]?key|authkey|private[_-]?key|signature)=)(?!\[REDACTED:)[^&\s#"\']+/i';
+    private const string QUERY_SECRET = '/((?:[?&;]key=)|(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth[_-]?key|authkey|private[_-]?key|signature)=)(?!\[REDACTED:)[^&\s#"\']+/i';
+
+    /**
+     * What `scrub()` returns when a pattern fails on the value (PCRE's
+     * backtrack or JIT stack limit on a pathological string): the value is
+     * withheld whole rather than sent unscrubbed or emptied.
+     */
+    private const string UNSCRUBBABLE = '[REDACTED:unscrubbable]';
 
     /** Stripe-style live secret key prefix. */
     private const string API_KEY_STRIPE = '/\bsk_live_[A-Za-z0-9]{10,}\b/';
@@ -136,16 +150,27 @@ final class Scrubber
         // an `@`, and a digit run can border a credential — redacting the
         // narrower shapes first avoids leaving a partial secret behind or
         // having a looser pattern consume part of a stricter match.
-        $value = (string) preg_replace(self::JWT, '[REDACTED:jwt]', $value);
-        $value = $this->scrubBearer($value);
-        $value = (string) preg_replace(self::DSN_PASSWORD, '$1[REDACTED:dsn-password]$3', $value);
-        $value = (string) preg_replace(self::QUERY_SECRET, '$1[REDACTED:secret]', $value);
-        $value = (string) preg_replace(self::API_KEY_STRIPE, '[REDACTED:api-key]', $value);
-        $value = (string) preg_replace(self::API_KEY_AWS, '[REDACTED:api-key]', $value);
-        $value = (string) preg_replace(self::IPV4, '[REDACTED:ip]', $value);
-        $value = (string) preg_replace(self::EMAIL, '[REDACTED:email]', $value);
+        $scrubbed = $this->replace(self::JWT, '[REDACTED:jwt]', $value);
+        $scrubbed = $this->scrubBearer($scrubbed);
+        $scrubbed = $this->replace(self::DSN_PASSWORD, '$1[REDACTED:dsn-password]$3', $scrubbed);
+        $scrubbed = $this->replace(self::QUERY_SECRET, '$1[REDACTED:secret]', $scrubbed);
+        $scrubbed = $this->replace(self::API_KEY_STRIPE, '[REDACTED:api-key]', $scrubbed);
+        $scrubbed = $this->replace(self::API_KEY_AWS, '[REDACTED:api-key]', $scrubbed);
+        $scrubbed = $this->replace(self::IPV4, '[REDACTED:ip]', $scrubbed);
+        $scrubbed = $this->replace(self::EMAIL, '[REDACTED:email]', $scrubbed);
+        $scrubbed = $this->scrubBsn($scrubbed);
 
-        return $this->scrubBsn($value);
+        return $scrubbed ?? self::UNSCRUBBABLE;
+    }
+
+    /**
+     * `preg_replace()` that carries a failure on: null in, or a pattern that
+     * fails on the value (KD-2384), gives null, which `scrub()` turns into
+     * UNSCRUBBABLE. Casting the failure to a string emptied the whole value.
+     */
+    private function replace(string $pattern, string $replacement, ?string $value): ?string
+    {
+        return $value === null ? null : preg_replace($pattern, $replacement, $value);
     }
 
     /**
@@ -155,11 +180,15 @@ final class Scrubber
      * otherwise leak on the second occurrence. Bare reuse is redacted only for
      * a credential of at least BARE_REUSE_MIN_LENGTH characters.
      */
-    private function scrubBearer(string $value): string
+    private function scrubBearer(?string $value): ?string
     {
+        if ($value === null) {
+            return null;
+        }
+
         $credentials = [];
 
-        $value = (string) preg_replace_callback(
+        $value = preg_replace_callback(
             self::BEARER,
             static function(array $matches) use (&$credentials): string {
                 $credentials[] = $matches[1];
@@ -168,6 +197,10 @@ final class Scrubber
             },
             $value,
         );
+
+        if ($value === null) {
+            return null;
+        }
 
         // A short capture (`null`, `test`) is a placeholder, not a secret, and
         // recurs inside ordinary words; replacing it would corrupt the message.
@@ -193,9 +226,13 @@ final class Scrubber
      * candidate that fails the checksum is left untouched — resolving the
      * KD-0885 M-1 over-redaction of legitimate 9+-digit IDs.
      */
-    private function scrubBsn(string $value): string
+    private function scrubBsn(?string $value): ?string
     {
-        $value = (string) preg_replace_callback(
+        if ($value === null) {
+            return null;
+        }
+
+        $value = preg_replace_callback(
             self::BSN_GROUPED,
             fn(array $matches): string => $this->elevenTest((string) preg_replace('/\D/', '', $matches[0]))
                 ? '[REDACTED:bsn]'
@@ -203,7 +240,11 @@ final class Scrubber
             $value,
         );
 
-        return (string) preg_replace_callback(
+        if ($value === null) {
+            return null;
+        }
+
+        return preg_replace_callback(
             self::BSN_RUN,
             fn(array $matches): string => $this->redactValidBsnWindows($matches[0]),
             $value,
