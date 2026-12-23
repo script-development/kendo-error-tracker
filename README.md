@@ -221,6 +221,8 @@ BSN candidates are checksum-validated (the eleven-test) before redaction, so an 
 
 A query-string credential is redacted when the parameter name ends in `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `apikey`, `auth_key`, `authkey`, `private_key` or `signature` (any case, with `-` or `_` or no separator inside the name, and any prefix), or when it is a bare `key` parameter after `?`, `&` or `;`. The value runs to the next `&`, whitespace, `#` or quote. Prose such as `foreign key=` or `Undefined array key=` is left alone.
 
+When a pattern cannot finish on a value (a pathological string that hits PCRE's backtrack or JIT stack limit), the whole value is sent as `[REDACTED:unscrubbable]`, never unscrubbed.
+
 Free-text PII that isn't a fixed secret shape — a name, address, or care-data value embedded in a database error message — is not covered by pattern matching. `QueryException` and `PDOException` are instead handled by a per-exception-type carrier-strip: the message is replaced with just the exception class, SQLSTATE, and driver error code, dropping the SQL string and bound parameter values entirely.
 
 The stack trace carries each frame's file, line, class and function, and no argument values, whatever `zend.exception_ignore_args` is set to. An `include` or `require` frame is sent without its file name.
