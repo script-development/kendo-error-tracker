@@ -199,6 +199,21 @@ it('keeps an exception\'s own message over a database cause', function(PDOExcept
     },
 ]);
 
+it('keeps a message that names another SQLSTATE than its database cause', function(PDOException $cause): void {
+    Http::fake(['kendo.test/*' => Http::response('', 202)]);
+
+    app(ErrorTracker::class)->report(new RuntimeException('Request failed: the other service answered SQLSTATE[HY000]', 0, $cause));
+
+    Http::assertSent(function($request): bool {
+        expect($request->data()['message'])->toBe('Request failed: the other service answered SQLSTATE[HY000]');
+
+        return true;
+    });
+})->with([
+    'a cause with its own SQLSTATE' => fn(): PDOException => duplicateEntry(),
+    'a cause without one' => fn(): PDOException => new PDOException('connection refused'),
+]);
+
 it('finds a database cause below the causes it sends', function(): void {
     Http::fake(['kendo.test/*' => Http::response('', 202)]);
 

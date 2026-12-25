@@ -673,12 +673,14 @@ final class ErrorTracker
     }
 
     /**
-     * PDO opens its messages with `SQLSTATE[`, so that marker also finds a copy
-     * that was cut short.
+     * PDO opens its messages with `SQLSTATE[<code>]`, so the cause's own opening
+     * also finds a copy that was cut short.
      */
     private function repeats(string $message, PDOException $cause): bool
     {
-        foreach (['SQLSTATE[', $cause->getMessage(), $cause->errorInfo[2] ?? null] as $text) {
+        preg_match('/\ASQLSTATE\[\w+\]/', $cause->getMessage(), $opening);
+
+        foreach ([$opening[0] ?? null, $cause->getMessage(), $cause->errorInfo[2] ?? null] as $text) {
             if (is_string($text) && $text !== '' && str_contains($message, $text)) {
                 return true;
             }
