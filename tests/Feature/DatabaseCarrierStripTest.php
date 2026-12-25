@@ -146,6 +146,7 @@ it('strips an exception that repeats the text of a database cause', function(str
     'the whole message' => fn(): array => [duplicateEntry()->getMessage(), duplicateEntry()],
     'the message among its own words' => fn(): array => ['Import failed: ' . duplicateEntry()->getMessage() . ' (row 3)', duplicateEntry()],
     'the message cut short' => fn(): array => ['Import failed: ' . mb_substr(duplicateEntry()->getMessage(), 0, 80) . '...', duplicateEntry()],
+    'the message cut after its first word' => fn(): array => ['Import failed: SQLSTATE[23000]: Integrity...', duplicateEntry()],
     'only the driver\'s text' => fn(): array => ['Import failed: ' . duplicateEntry()->errorInfo[2], duplicateEntry()],
     'a cause further down' => fn(): array => [duplicateEntry()->getMessage(), new LogicException('save failed', 0, duplicateEntry())],
 ]);
@@ -199,19 +200,21 @@ it('keeps an exception\'s own message over a database cause', function(PDOExcept
     },
 ]);
 
-it('keeps a message that names another SQLSTATE than its database cause', function(PDOException $cause): void {
+it('keeps a message that names a SQLSTATE without repeating its database cause', function(string $message, PDOException $cause): void {
     Http::fake(['kendo.test/*' => Http::response('', 202)]);
 
-    app(ErrorTracker::class)->report(new RuntimeException('Request failed: the other service answered SQLSTATE[HY000]', 0, $cause));
+    app(ErrorTracker::class)->report(new RuntimeException($message, 0, $cause));
 
-    Http::assertSent(function($request): bool {
-        expect($request->data()['message'])->toBe('Request failed: the other service answered SQLSTATE[HY000]');
+    Http::assertSent(function($request) use ($message): bool {
+        expect($request->data()['message'])->toBe($message);
 
         return true;
     });
 })->with([
-    'a cause with its own SQLSTATE' => fn(): PDOException => duplicateEntry(),
-    'a cause without one' => fn(): PDOException => new PDOException('connection refused'),
+    'the cause\'s own' => fn(): array => ['Import failed at row 3 with SQLSTATE[23000]', duplicateEntry()],
+    'the cause\'s own, before other words' => fn(): array => ['SQLSTATE[23000] at row 3', duplicateEntry()],
+    'another one' => fn(): array => ['The other service answered SQLSTATE[HY000]', duplicateEntry()],
+    'one its cause lacks' => fn(): array => ['The other service answered SQLSTATE[HY000]', new PDOException('connection refused')],
 ]);
 
 it('finds a database cause below the causes it sends', function(): void {
