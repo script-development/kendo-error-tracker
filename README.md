@@ -223,6 +223,8 @@ A query-string credential is redacted when the parameter name ends in `password`
 
 Free-text PII that isn't a fixed secret shape — a name, address, or care-data value embedded in a database error message — is not covered by pattern matching. `QueryException` and `PDOException` are instead handled by a per-exception-type carrier-strip: the message is replaced with just the exception class, SQLSTATE, and driver error code, dropping the SQL string and bound parameter values entirely.
 
+An exception that repeats the text of a database exception among its causes, as Laravel's `ViewException` does for a query that fails inside a view, gets the same carrier-strip; one with a message of its own keeps it.
+
 The stack trace carries each frame's file, line, class and function, and no argument values, whatever `zend.exception_ignore_args` is set to. An `include` or `require` frame is sent without its file name.
 
 ### Not scrubbed

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **An exception that repeats a database exception's message was sent with its SQL and values (KD-2754).** Only a `PDOException`'s own message was replaced, so a query that failed inside a Blade view went out in the message of Laravel's `ViewException`, and so did any exception built from a database exception's message. Such a message, the thrown exception's or a cause's, is now replaced by its class and the database exception's SQLSTATE and driver code. An exception with a message of its own over a database cause keeps it.
+
 ## [0.2.4] — 2026-11-14
 
 ### Added

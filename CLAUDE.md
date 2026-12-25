@@ -26,7 +26,7 @@ The client targets the kendo error-events ingestion endpoint shipped by KD-0771:
 
 | Class | Responsibility |
 |---|---|
-| `ErrorTracker` | Public surface. `report(\Throwable)`: builds the scrubbed/normalized payload synchronously, then sends inline (sync) or dispatches `ReportErrorJob` (async). Any `\PDOException` (including Laravel's `QueryException`, which extends it) gets a carrier-strip first — the message becomes `class [SQLSTATE x] [driver code y]`, dropping the SQL string and bound parameter values before the Scrubber even runs. `send(array)`: the HTTP POST, swallow-on-failure. Reads config live from the `Config` repository. |
+| `ErrorTracker` | Public surface. `report(\Throwable)`: builds the scrubbed/normalized payload synchronously, then sends inline (sync) or dispatches `ReportErrorJob` (async). Any `\PDOException` (including Laravel's `QueryException`, which extends it) gets a carrier-strip first — the message becomes `class [SQLSTATE x] [driver code y]`, dropping the SQL string and bound parameter values before the Scrubber even runs; an exception that repeats the text of a database cause (`ViewException`) gets it too. `send(array)`: the HTTP POST, swallow-on-failure. Reads config live from the `Config` repository. |
 | `Scrubber` | Redacts JWT / Bearer / DSN password / query-string or `name=value` credential / API-key prefix / IPv4 / BSN (eleven-test validated) / email from a string. |
 | `MemoryLimit` | Parses a `memory_limit` ini value (`128M`, `2G`, plain bytes) into bytes; `-1` and anything unparsable give null. |
 | `PathNormalizer` | Exact `base_path()` prefix strip of every frame (mirrors `laravel/nightwatch`'s `Location::normalizeFile()`). |
