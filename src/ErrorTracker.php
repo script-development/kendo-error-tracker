@@ -47,7 +47,9 @@ use function memory_get_peak_usage;
 use function method_exists;
 use function preg_match;
 use function preg_replace;
+use function spl_object_id;
 use function sprintf;
+use function str_contains;
 
 /**
  * The public client surface: report a Throwable into kendo's error tracker.
@@ -636,26 +638,68 @@ final class ErrorTracker
      * a care-data note) that is not a regex-able secret shape and would
      * otherwise leak on the most common database-error path. The fingerprint
      * (exception class + SQLSTATE + driver error code) survives; the bound
-     * values do not.
+     * values do not. An exception that repeats a database cause's text, as
+     * Laravel's `ViewException` does, is stripped the same way.
      */
     private function safeMessage(Throwable $throwable): string
     {
-        return $throwable instanceof PDOException
-            ? $this->databaseCarrierMessage($throwable)
-            : $throwable->getMessage();
+        $carrier = $throwable instanceof PDOException ? $throwable : $this->repeatedDatabaseCause($throwable);
+
+        return $carrier === null
+            ? $throwable->getMessage()
+            : $this->databaseCarrierMessage($throwable, $carrier);
+    }
+
+    /**
+     * The database exception among the causes whose text the message repeats,
+     * whole or cut short. The whole chain is read, not only the causes that
+     * are sent; reflection can close a chain into a circle, so each cause is
+     * read once.
+     */
+    private function repeatedDatabaseCause(Throwable $throwable): ?PDOException
+    {
+        $message = $throwable->getMessage();
+        $seen = [];
+
+        for ($cause = $throwable->getPrevious(); $cause !== null && !isset($seen[spl_object_id($cause)]); $cause = $cause->getPrevious()) {
+            $seen[spl_object_id($cause)] = true;
+
+            if ($cause instanceof PDOException && $this->repeats($message, $cause)) {
+                return $cause;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * PDO opens its messages with `SQLSTATE[<code>]: <word>`, so the cause's own
+     * opening also finds a copy that was cut short. The code alone is no copy.
+     */
+    private function repeats(string $message, PDOException $cause): bool
+    {
+        preg_match('/\ASQLSTATE\[\w+\]\W*\w+/', $cause->getMessage(), $opening);
+
+        foreach ([$opening[0] ?? null, $cause->getMessage(), $cause->errorInfo[2] ?? null] as $text) {
+            if (is_string($text) && $text !== '' && str_contains($message, $text)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
      * Build the class + SQLSTATE + driver-error-code fingerprint that
-     * replaces a database exception's message. `errorInfo` is PDO's
+     * replaces a message holding a database exception's text. `errorInfo` is PDO's
      * `[SQLSTATE, driver code, driver message]` triple; `QueryException`
      * copies it from its wrapped PDOException. Either piece may be absent
      * (mocked/manually-constructed exceptions, or a previous exception that
      * was not itself a PDOException), so both fall back to "unknown".
      */
-    private function databaseCarrierMessage(PDOException $throwable): string
+    private function databaseCarrierMessage(Throwable $throwable, PDOException $carrier): string
     {
-        $errorInfo = $throwable->errorInfo;
+        $errorInfo = $carrier->errorInfo;
 
         $sqlState = isset($errorInfo[0]) && is_scalar($errorInfo[0]) ? (string) $errorInfo[0] : 'unknown';
         $driverCode = isset($errorInfo[1]) && is_scalar($errorInfo[1]) ? (string) $errorInfo[1] : 'unknown';
